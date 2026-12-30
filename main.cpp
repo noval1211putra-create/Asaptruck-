@@ -2,6 +2,20 @@
 #include <mod/amlmod.h>
 #include <stdint.h>
 #include <time.h>
+#include <stdio.h>
+
+// Log ke AsapTruk.log (folder data game dan folder Download)
+static void Log(const char* pesan, long nilai = 0)
+{
+    char pkg[128] = {0};
+    if (FILE* c = fopen("/proc/self/cmdline", "r")) { fread(pkg, 1, sizeof(pkg) - 1, c); fclose(c); }
+    char p[256];
+    snprintf(p, sizeof(p), "/storage/emulated/0/Android/data/%s/AsapTruk.log", pkg);
+    const char* daftar[] = { p, "/storage/emulated/0/Download/AsapTruk.log" };
+    for (const char* f : daftar)
+        if (FILE* out = fopen(f, "a")) { fprintf(out, "%s %ld\n", pesan, nilai); fclose(out); }
+}
+#define SEKALI(msg, val) do { static bool sudah = false; if (!sudah) { sudah = true; Log(msg, val); } } while (0)
 
 MYMOD(net.user.asaptruk, AsapTruk, 1.0, User)
 
@@ -51,6 +65,8 @@ static void my_SetModelIndex(void* veh, unsigned int model)
     const Knalpot* k = nullptr;
     for (const Knalpot& d : DAFTAR) if (d.model == (int)model) { k = &d; break; }
 
+    if (k) Log("kendaraan target dibuat, model", model);
+
     Slot* kosong = nullptr;
     for (Slot& s : slots)
     {
@@ -67,10 +83,13 @@ static void my_SetModelIndex(void* veh, unsigned int model)
 static void my_AddExhaust(void* veh)
 {
     orig_AddExhaust(veh);
+    SEKALI("fungsi knalpot game terpanggil", 1);
 
     Slot* s = nullptr;
     for (Slot& i : slots) if (i.veh == veh) { s = &i; break; }
     if (!s) return;
+
+    SEKALI("kendaraan target lewat knalpot", s->k->model);
 
     uint32_t now = Ms();
     if (now - s->last < JEDA_MS) return;
@@ -78,7 +97,7 @@ static void my_AddExhaust(void* veh)
 
     // CPlaceable::m_matrix ada di 0x18 (64-bit)
     float* m = *(float**)((uintptr_t)veh + 0x18);
-    if (!m) return;
+    if (!m) { SEKALI("matrix kosong", 0); return; }
     const Vec kanan = { m[0], m[1], m[2] };
     const Vec depan = { m[4], m[5], m[6] };
     const Vec atas  = { m[8], m[9], m[10] };
@@ -88,6 +107,7 @@ static void my_AddExhaust(void* veh)
     {
         Vec nol = { 0, 0, 0 };
         fxSystem = CreateFxSystem(g_fxMan, NAMA_FX, &nol, nullptr, 1);
+        SEKALI("buat effect, 1=berhasil", fxSystem ? 1 : 0);
         if (!fxSystem) return; // nama effect tidak ada: tidak FC
         PlayFx(fxSystem);
     }
@@ -114,8 +134,9 @@ static void my_DestroyAll(void* self)
 
 extern "C" void OnModLoad()
 {
+    Log("=== plugin dimuat ===");
     void* h = aml->GetLibHandle("libGTASA.so");
-    if (!h) return;
+    if (!h) { Log("libGTASA tidak ketemu"); return; }
     #define SYM(n) aml->GetSym(h, n)
 
     g_fxMan = (void*)SYM("g_fxMan");
@@ -125,6 +146,13 @@ extern "C" void OnModLoad()
     uintptr_t setModel = SYM("_ZN8CVehicle13SetModelIndexEj");
     uintptr_t exhaust  = SYM("_ZN8CVehicle19AddExhaustParticlesEv");
     uintptr_t destroy  = SYM("_ZN11FxManager_c19DestroyAllFxSystemsEv");
+
+    Log("g_fxMan", g_fxMan ? 1 : 0);
+    Log("CreateFxSystem", CreateFxSystem ? 1 : 0);
+    Log("Play", PlayFx ? 1 : 0);
+    Log("AddParticle", AddParticle ? 1 : 0);
+    Log("SetModelIndex", setModel ? 1 : 0);
+    Log("AddExhaust", exhaust ? 1 : 0);
 
     // Kalau ada simbol yang tidak ketemu, plugin diam saja (tidak FC)
     if (!g_fxMan || !CreateFxSystem || !PlayFx || !AddParticle || !setModel || !exhaust) return;
